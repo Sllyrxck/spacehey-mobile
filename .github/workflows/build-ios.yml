@@ -5,13 +5,18 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.1.1)'
+        required: false
+        default: 'v1.1.1'
 
 permissions:
   contents: write
 
 jobs:
   build-ios-ipa:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -51,8 +56,8 @@ jobs:
       - name: Package IPA (for AltStore / SideStore / Sideloadly / TrollStore)
         id: ipa
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v1.1.0"; fi
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if [[ "$TAG" != v* ]]; then TAG="v1.1.1"; fi
           APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
