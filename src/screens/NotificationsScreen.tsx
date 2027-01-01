@@ -14,10 +14,12 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useAppSettings } from '../context/AppSettingsContext';
 import {
+  deleteNotification,
   fetchNotifications,
   FriendRequestItem,
   NotificationItem,
   respondToFriendRequest,
+  triggerSpaceHeyActionUrl,
 } from '../services/spaceheyApi';
 
 interface SwipeableNotifRowProps {
@@ -170,23 +172,30 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   }, [load, sessionVersion]);
 
   const handleRequestAction = async (req: FriendRequestItem, accept: boolean) => {
-    const url = accept ? req.acceptUrl : req.declineUrl;
-    if (!url) return;
     triggerHaptic('medium');
     setBusyId(req.id);
-    await respondToFriendRequest(url);
-    setFriendRequests((prev) => {
-      const next = prev.filter((r) => r.id !== req.id);
-      onBadgeCountChange?.(next.length);
-      return next;
-    });
+    let ok = false;
+    if (req.requestId) {
+      ok = await respondToFriendRequest(req.requestId, accept ? 'accept' : 'decline');
+    } else if (accept ? req.acceptUrl : req.declineUrl) {
+      ok = await triggerSpaceHeyActionUrl((accept ? req.acceptUrl : req.declineUrl)!);
+    }
+    if (ok) {
+      setFriendRequests((prev) => {
+        const next = prev.filter((r) => r.id !== req.id);
+        onBadgeCountChange?.(next.length);
+        return next;
+      });
+    }
     setBusyId(null);
   };
 
   const handleDeleteNotification = (item: NotificationItem) => {
     setItems((prev) => prev.filter((n) => n.id !== item.id));
-    if (item.deleteUrl) {
-      respondToFriendRequest(item.deleteUrl).catch(() => {});
+    if (item.notificationId) {
+      deleteNotification(item.notificationId).catch(() => {});
+    } else if (item.deleteUrl) {
+      triggerSpaceHeyActionUrl(item.deleteUrl).catch(() => {});
     }
   };
 
@@ -287,7 +296,9 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
                     {req.name}
                   </Text>
                   <Text style={[styles.reqSub, { color: theme.textMuted }]}>
-                    Sana arkadaşlık isteği gönderdi
+                    {req.timeAgo
+                      ? `Arkadaşlık isteği • ${req.timeAgo}`
+                      : 'Sana arkadaşlık isteği gönderdi'}
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />

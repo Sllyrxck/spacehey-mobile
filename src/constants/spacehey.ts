@@ -37,7 +37,7 @@ export const BLOG_CATEGORIES: BlogCategory[] = [
   { id: '12', label: 'Teknoloji', icon: 'code-slash', color: '#0EA5E9' },
   { id: '6', label: 'Sinema & TV', icon: 'film', color: '#F59E0B' },
   { id: '1', label: 'Oyunlar', icon: 'game-controller', color: '#10B981' },
-  { id: '22', label: 'Yazı & Şiir', icon: 'feather' in {} ? 'feather' : 'create', color: '#6366F1' },
+  { id: '22', label: 'Yazı & Şiir', icon: 'create', color: '#6366F1' },
   { id: '26', label: 'SpaceHey', icon: 'planet', color: '#1D4ED8' },
 ];
 

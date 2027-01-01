@@ -48,6 +48,26 @@ const CUSTOM_PROFILE_CHROME_SCRIPT = `
       'body { padding-top: 0 !important; margin-top: 0 !important; }',
       '.container { margin-top: 0 !important; }'
     ].join('\\n');
+
+    // Gracefully hide genuinely dead/404 external images (e.g. expired Discord links)
+    function hideBrokenImgs() {
+      var imgs = document.querySelectorAll('img');
+      for (var i = 0; i < imgs.length; i++) {
+        var img = imgs[i];
+        if (!img.dataset.shErrBound) {
+          img.dataset.shErrBound = '1';
+          img.addEventListener('error', function() {
+            this.style.setProperty('display', 'none', 'important');
+          });
+        }
+        if (img.complete && img.naturalWidth === 0) {
+          img.style.setProperty('display', 'none', 'important');
+        }
+      }
+    }
+    hideBrokenImgs();
+    setTimeout(hideBrokenImgs, 1500);
+    setTimeout(hideBrokenImgs, 3500);
   } catch (e) {}
 })();
 true;
@@ -313,6 +333,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             thirdPartyCookiesEnabled
             domStorageEnabled
             javaScriptEnabled
+            mixedContentMode="always"
             pullToRefreshEnabled
             scalesPageToFit
             setBuiltInZoomControls

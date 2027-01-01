@@ -4,10 +4,20 @@ Bu dosya yalnızca **SpaceHey Mobile** (`/home/slyrack/Belgeler/.claude/Spacehey
 
 ---
 
+## v1.1.0 — 2027-01-01 (İlk Resmi Android APK + iOS IPA Sürümü)
+- **Sohbet Odası Gerçek Aktif / Son Görülme Durumu (`MessagesScreen.tsx`, `spaceheyApi.ts`):** Sohbet başlığında kişinin gerçek SpaceHey durumu (`Şu an aktif` + yeşil nokta veya `X dk/saat/gün önce aktifti`) gösteriliyor; isme/avatara dokununca özel CSS profili açılıyor.
+- **iOS Yapılandırması (`app.json`):** `buildNumber: "3"` ve `NSAppTransportSecurity.NSAllowsArbitraryLoads: true` eklendi (iPhone'da da eski `http://` SpaceHey profil GIF/blinkie'leri sorunsuz açılır).
+- **Kurulum & Güncelleme Rehberi (`README.md`):** Android (APK) ve iOS (AltStore / SideStore / Sideloadly / TrollStore IPA) kurulum ve otomatik güncelleme rehberi eklendi.
+
+---
+
 ## v1.0.1 — 2027-01-01
-- **Üst Bar Güncelleme Denetle Butonu (`TopBar.tsx`):** Tema değiştiricinin hemen yanına tek dokunuşluk `Güncellemeleri Denetle` ikonu eklendi.
-- **Sola Kaydırarak Bildirim Silme (`NotificationsScreen.tsx`):** Bildirim kartlarına native `PanResponder` + kırmızı `Sil` arka planlı swipe-to-delete eklendi (SpaceHey üzerindeki silme bağlantısını da tetikler).
-- **GitHub Actions CI Düzeltmesi (`.github/workflows/build-apk.yml`):** `ubuntu-latest` üzerindeki hazır Android SDK kullanılarak otomatik APK derleme ve Releases yayını düzeltildi.
+- **Üst Bar Güncelleme Denetle Butonu (`TopBar.tsx`):** Tema değiştiricinin hemen yanına tek dokunuşluk `Güncellemeleri Denetle` ikonu eklendi (`404` henüz sürüm yok durumu temiz yönetiliyor).
+- **Sola Kaydırarak Kalıcı Bildirim Silme & Arkadaşlık İsteği Kabul/Red (`NotificationsScreen.tsx`, `spaceheyApi.ts`):** Bildirimlerde kişi profil fotoğrafı, gerçek `POST /notifications` (`action=delete`) ile kalıcı silme ve gerçek `POST /requests` (`decision=accept|decline`) ile arkadaşlık isteği yanıtlama eklendi.
+- **Gerçek Aktif Arkadaşlar & Instagram DM Stabilitesi (`MessagesScreen.tsx`):** `spacehey.com/friends` + profil `ONLINE!` kontrolü ile gerçekten çevrimiçi arkadaşlar Notlar şeridinde yeşil noktayla gösteriliyor; sekme geçişlerinde sohbet kaybolması (`opacity: 0` + `zIndex: -10`), ilk açılış yükleme takılması, sahte eski mesaj bildirimleri ve aşağı çekip yenileme giderildi.
+- **Özel CSS Profil & Blog Görselleri (`ProfileScreen.tsx`, `BlogDetailScreen.tsx`):** `mixedContentMode="always"` ile eski `http://` GIF/blinkie'ler açıldı, ölü/404 kırık görsel ikonları otomatik gizlendi.
+- **Performans & Pil Optimizasyonu:** `fetchHtml` 10 sn zaman aşımı (`AbortController`), avatar + online arkadaş TTL önbelleği, `useMemo` + 60fps `FlatList` (`removeClippedSubviews`, `windowSize`) ayarları ve IM köprü tarama optimizasyonu eklendi.
+- **GitHub Actions CI & iOS IPA Desteği (`.github/workflows/build-apk.yml`):** `ubuntu-latest` üzerinde Android `.apk` ve `macos-15` üzerinde imzasız iOS `.ipa` (AltStore / SideStore / Sideloadly / TrollStore uyumlu) otomatik derleme ve çift platformlu GitHub Releases güncelleyici (`updateService.ts`) eklendi.
 
 ---
 

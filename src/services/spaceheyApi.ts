@@ -72,6 +72,7 @@ export interface SpaceHeyProfile {
 
 export interface NotificationItem {
   id: string;
+  notificationId?: string;
   text: string;
   timeAgo: string;
   actorId?: string;
@@ -83,9 +84,11 @@ export interface NotificationItem {
 
 export interface FriendRequestItem {
   id: string;
+  requestId?: string;
   userId: string;
   name: string;
   avatar?: string;
+  timeAgo?: string;
   acceptUrl?: string;
   declineUrl?: string;
 }
@@ -164,19 +167,31 @@ export function formatRelativeTime(unixSeconds: number): string {
   return `${Math.floor(diff / 2592000)} ay önce`;
 }
 
-async function fetchHtml(url: string): Promise<{ html: string; finalUrl: string }> {
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: {
-      ...REQUEST_HEADERS,
-      'Cache-Control': 'no-cache, no-store, must-revalidate',
-      Pragma: 'no-cache',
-    },
-    credentials: 'include',
-    cache: 'no-store',
-  });
-  const html = await res.text();
-  return { html, finalUrl: res.url || url };
+const avatarCache = new Map<string, string>();
+let cachedFriendsUrl: string | null = null;
+let allFriendsCache: { ts: number; data: SpaceHeyPerson[] } | null = null;
+let onlineFriendsCache: { ts: number; data: SpaceHeyPerson[] } | null = null;
+
+async function fetchHtml(url: string, timeoutMs = 10000): Promise<{ html: string; finalUrl: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        ...REQUEST_HEADERS,
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      },
+      credentials: 'include',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const html = await res.text();
+    return { html, finalUrl: res.url || url };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function detectLoggedIn(html: string): boolean {
@@ -629,27 +644,20 @@ export async function fetchNotifications(): Promise<{
       row.match(/<img[^>]*src="(https:\/\/cdn\.spacehey\.net\/profilepics\/[^"]+)"/i);
     const avatar = avatarMatch ? decodeHtml(avatarMatch[1]) : undefined;
 
-    const acceptHref =
-      row.match(/href="([^"]*(?:accept|approve)[^"]*)"/i)?.[1] ||
-      `https://spacehey.com/addfriend?id=${userId}`;
-    const declineHref =
-      row.match(/href="([^"]*(?:decline|reject|remove|cancel)[^"]*)"/i)?.[1] ||
-      `https://spacehey.com/removefriend?id=${userId}`;
+    const reqIdMatch = row.match(/name="request_id"[^>]*value="(\d+)"/i);
+    const requestId = reqIdMatch ? reqIdMatch[1] : undefined;
 
-    const resolveUrl = (h: string) => {
-      const d = decodeHtml(h);
-      if (d.startsWith('http')) return d;
-      return `https://spacehey.com${d.startsWith('/') ? '' : '/'}${d}`;
-    };
+    const timeMatch = row.match(/<time class="ago">(\d+)<\/time>/i);
+    const timeAgo = timeMatch ? formatRelativeTime(parseInt(timeMatch[1], 10)) : undefined;
 
     seenReqUsers.add(userId);
     friendRequests.push({
-      id: `req-${userId}`,
+      id: `req-${requestId || userId}`,
+      requestId,
       userId,
       name: name || `Üye #${userId}`,
       avatar,
-      acceptUrl: resolveUrl(acceptHref),
-      declineUrl: resolveUrl(declineHref),
+      timeAgo,
     });
   }
 
@@ -704,12 +712,10 @@ export async function fetchNotifications(): Promise<{
     const actorAvatar =
       row.match(/<img[^>]*class="[^"]*pfp[^"]*"[^>]*src="([^"]+)"/i)?.[1] ||
       row.match(/<img[^>]*src="(https:\/\/cdn\.spacehey\.net\/profilepics\/[^"]+)"/i)?.[1];
-    const deleteHref = row.match(/href="([^"]*(?:delete|dismiss|clear)[^"]*)"/i)?.[1];
-    const deleteUrl = deleteHref
-      ? decodeHtml(deleteHref).startsWith('http')
-        ? decodeHtml(deleteHref)
-        : `https://spacehey.com${decodeHtml(deleteHref).startsWith('/') ? '' : '/'}${decodeHtml(deleteHref)}`
-      : undefined;
+    const notifIdMatch =
+      row.match(/class="delete_notification_form"[\s\S]{0,220}?name="id"[^>]*value="(\d+)"/i) ||
+      row.match(/name="id"[^>]*value="(\d+)"/i);
+    const notificationId = notifIdMatch ? notifIdMatch[1] : undefined;
 
     let type: NotificationItem['type'] = 'general';
     if (/comment/i.test(text)) type = 'comment';
@@ -717,27 +723,36 @@ export async function fetchNotifications(): Promise<{
     else if (/kudos/i.test(text)) type = 'kudos';
 
     items.push({
-      id: `${items.length}-${actorId || 'n'}`,
+      id: `${notificationId || items.length}-${actorId || 'n'}`,
+      notificationId,
       text,
       timeAgo: timeMatch ? formatRelativeTime(parseInt(timeMatch[1], 10)) : '',
       actorId,
       actorAvatar: actorAvatar ? decodeHtml(actorAvatar) : undefined,
-      deleteUrl,
       type,
     });
   }
 
-  // Enrich missing actor avatars for top notifications (e.g. Sept's profile pic)
+  // Enrich missing actor avatars for top notifications (with in-memory cache)
   const toEnrich = items.filter((it) => it.actorId && !it.actorAvatar).slice(0, 6);
   if (toEnrich.length > 0) {
     await Promise.all(
       toEnrich.map(async (it) => {
+        const cached = avatarCache.get(it.actorId!);
+        if (cached) {
+          it.actorAvatar = cached;
+          return;
+        }
         try {
-          const pRes = await fetchHtml(`https://spacehey.com/profile?id=${encodeURIComponent(it.actorId!)}`);
+          const pRes = await fetchHtml(`https://spacehey.com/profile?id=${encodeURIComponent(it.actorId!)}`, 7000);
           const av =
             pRes.html.match(/<div class="profile-pic"[\s\S]*?<img[^>]*src="([^"]+)"/i)?.[1] ||
             pRes.html.match(/<img[^>]*src="(https:\/\/cdn\.spacehey\.net\/profilepics\/[^"]+)"/i)?.[1];
-          if (av) it.actorAvatar = decodeHtml(av);
+          if (av) {
+            const decoded = decodeHtml(av);
+            avatarCache.set(it.actorId!, decoded);
+            it.actorAvatar = decoded;
+          }
         } catch {
           // Keep fallback icon
         }
@@ -748,11 +763,246 @@ export async function fetchNotifications(): Promise<{
   return { isLoggedIn: true, friendRequests, items };
 }
 
-export async function respondToFriendRequest(url: string): Promise<boolean> {
+export async function respondToFriendRequest(
+  requestId: string,
+  decision: 'accept' | 'decline'
+): Promise<boolean> {
+  try {
+    const body = `type=friend-request&request_id=${encodeURIComponent(requestId)}&decision=${decision}`;
+    const res = await fetch('https://spacehey.com/requests', {
+      method: 'POST',
+      headers: {
+        ...REQUEST_HEADERS,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Origin: 'https://spacehey.com',
+        Referer: 'https://spacehey.com/requests',
+      },
+      credentials: 'include',
+      body,
+    });
+    return res.ok || res.status === 302;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteNotification(notificationId: string): Promise<boolean> {
+  try {
+    const body = `id=${encodeURIComponent(notificationId)}&action=delete`;
+    const res = await fetch('https://spacehey.com/notifications', {
+      method: 'POST',
+      headers: {
+        ...REQUEST_HEADERS,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Origin: 'https://spacehey.com',
+        Referer: 'https://spacehey.com/notifications',
+      },
+      credentials: 'include',
+      body,
+    });
+    return res.ok || res.status === 302;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchOnlineFriends(force = false): Promise<SpaceHeyPerson[]> {
+  try {
+    if (!force && onlineFriendsCache && Date.now() - onlineFriendsCache.ts < 50000) {
+      return onlineFriendsCache.data;
+    }
+
+    let friendsUrl = cachedFriendsUrl;
+    if (!friendsUrl) {
+      const homeRes = await fetchHtml('https://spacehey.com/home', 8000);
+      if (!detectLoggedIn(homeRes.html) || /\/login/i.test(homeRes.finalUrl)) return [];
+
+      const friendsLinkMatch =
+        homeRes.html.match(/View My:[\s\S]{0,400}?<a[^>]*href="([^"]*friends[^"]*)"/i) ||
+        homeRes.html.match(/href="([^"]*\/friends\?id=\d+)"/i);
+      const rawHref = friendsLinkMatch ? decodeHtml(friendsLinkMatch[1]) : '/friends';
+      friendsUrl = rawHref.startsWith('http')
+        ? rawHref
+        : `https://spacehey.com${rawHref.startsWith('/') ? '' : '/'}${rawHref}`;
+      if (friendsUrl.includes('?id=')) {
+        cachedFriendsUrl = friendsUrl;
+      }
+    }
+
+    const { html, finalUrl } = await fetchHtml(friendsUrl, 8000);
+    if (/\/login/i.test(finalUrl)) {
+      cachedFriendsUrl = null;
+      return [];
+    }
+
+    const candidates: SpaceHeyPerson[] = [];
+    const seen = new Set<string>();
+    const chunks = html.split(/<div class="person[^"]*">/i).slice(1);
+    for (const chunk of chunks) {
+      const part = chunk.slice(0, 1200);
+      const idMatch = part.match(/href="[^"]*profile\?id=(\d+)"/i);
+      if (!idMatch) continue;
+      const id = idMatch[1];
+      if (seen.has(id)) continue;
+
+      const nameMatch = part.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+      const avatarMatch =
+        part.match(/<img[^>]*class="[^"]*pfp[^"]*"[^>]*src="([^"]+)"/i) ||
+        part.match(/<img[^>]*src="(https:\/\/cdn\.spacehey\.net\/profilepics\/[^"]+)"/i);
+
+      seen.add(id);
+      candidates.push({
+        id,
+        name: nameMatch ? stripTags(nameMatch[1]) : `Üye #${id}`,
+        avatar: avatarMatch ? decodeHtml(avatarMatch[1]) : undefined,
+        isOnline: false,
+      });
+      if (candidates.length >= 16) break;
+    }
+
+    allFriendsCache = { ts: Date.now(), data: candidates };
+
+    // Check real ONLINE! status on each friend's profile in parallel
+    const checked = await Promise.all(
+      candidates.map(async (friend) => {
+        try {
+          const pRes = await fetchHtml(`https://spacehey.com/profile?id=${encodeURIComponent(friend.id)}`);
+          const isOnline =
+            /<p class="online">/i.test(pRes.html) ||
+            /class="online"/i.test(pRes.html) ||
+            />\s*ONLINE!\s*</i.test(pRes.html);
+          return isOnline ? { ...friend, isOnline: true } : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    const result = checked.filter((f): f is SpaceHeyPerson => f !== null);
+    onlineFriendsCache = { ts: Date.now(), data: result };
+    return result;
+  } catch {
+    return onlineFriendsCache?.data || [];
+  }
+}
+
+export interface PartnerPresence {
+  isOnline: boolean;
+  label: string;
+  userId?: string;
+}
+
+const presenceCache = new Map<string, { ts: number; data: PartnerPresence }>();
+
+/**
+ * Resolves a chat partner's real SpaceHey online / "Last Active" presence in Turkish.
+ */
+export async function fetchPartnerPresence(partnerName: string): Promise<PartnerPresence> {
+  const key = partnerName.trim().toLowerCase();
+  if (!key) return { isOnline: false, label: 'SpaceHey IM' };
+
+  const cached = presenceCache.get(key);
+  if (cached && Date.now() - cached.ts < 45000) {
+    return cached.data;
+  }
+
+  try {
+    let userId: string | undefined;
+
+    // 1. Check cached online friends first
+    const onlineMatch = onlineFriendsCache?.data.find(
+      (f) => f.name.trim().toLowerCase() === key
+    );
+    if (onlineMatch) {
+      const data: PartnerPresence = {
+        isOnline: true,
+        label: 'Şu an aktif',
+        userId: onlineMatch.id,
+      };
+      presenceCache.set(key, { ts: Date.now(), data });
+      return data;
+    }
+
+    // 1b. Check our own friends list first (exact match for friends like Sept)
+    const friendMatch = allFriendsCache?.data.find(
+      (f) => f.name.trim().toLowerCase() === key
+    );
+    if (friendMatch) {
+      userId = friendMatch.id;
+    }
+
+    // 2. Fallback: look up userId from SpaceHey search
+    if (!userId) {
+      const searchRes = await fetchHtml(
+        `https://spacehey.com/search?q=${encodeURIComponent(partnerName.trim())}`,
+        7000
+      );
+      const personChunks = searchRes.html.split(/<div class="person[^"]*">/i).slice(1);
+      for (const chunk of personChunks.slice(0, 8)) {
+        const part = chunk.slice(0, 900);
+        const idM = part.match(/href="[^"]*profile\?id=(\d+)"/i);
+        const nameM = part.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+        if (idM && nameM) {
+          const candName = stripTags(nameM[1]).trim().toLowerCase();
+          if (candName === key || (!userId && candName.includes(key))) {
+            userId = idM[1];
+            if (candName === key) break;
+          }
+        }
+      }
+    }
+
+    if (!userId) {
+      return { isOnline: false, label: 'Çevrimdışı' };
+    }
+
+    // 3. Fetch profile to read real ONLINE! or Last Active timestamp
+    const profRes = await fetchHtml(
+      `https://spacehey.com/profile?id=${encodeURIComponent(userId)}`,
+      7000
+    );
+    const isOnline =
+      /<p class="online">/i.test(profRes.html) ||
+      /class="online"/i.test(profRes.html) ||
+      />\s*ONLINE!\s*</i.test(profRes.html);
+
+    if (isOnline) {
+      const data: PartnerPresence = { isOnline: true, label: 'Şu an aktif', userId };
+      presenceCache.set(key, { ts: Date.now(), data });
+      return data;
+    }
+
+    const lastActiveMatch =
+      profRes.html.match(/Last\s*Active:[\s\S]{0,120}?<time[^>]*class="ago"[^>]*>(\d+)<\/time>/i) ||
+      profRes.html.match(/<p class="last-active"[\s\S]{0,120}?<time[^>]*>(\d+)<\/time>/i);
+
+    let label = 'Çevrimdışı';
+    if (lastActiveMatch) {
+      const ts = parseInt(lastActiveMatch[1], 10);
+      const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+      if (diff < 60) label = 'Az önce aktifti';
+      else if (diff < 3600) label = `${Math.floor(diff / 60)} dk önce aktifti`;
+      else if (diff < 86400) label = `${Math.floor(diff / 3600)} saat önce aktifti`;
+      else if (diff < 2592000) label = `${Math.floor(diff / 86400)} gün önce aktifti`;
+      else label = `${Math.floor(diff / 2592000)} ay önce aktifti`;
+    }
+
+    const data: PartnerPresence = { isOnline: false, label, userId };
+    presenceCache.set(key, { ts: Date.now(), data });
+    return data;
+  } catch {
+    return { isOnline: false, label: 'Çevrimdışı' };
+  }
+}
+
+export async function triggerSpaceHeyActionUrl(url: string): Promise<boolean> {
   try {
     const res = await fetch(url, {
       method: 'GET',
-      headers: REQUEST_HEADERS,
+      headers: {
+        ...REQUEST_HEADERS,
+        Referer: 'https://spacehey.com/notifications',
+      },
       credentials: 'include',
     });
     return res.ok;

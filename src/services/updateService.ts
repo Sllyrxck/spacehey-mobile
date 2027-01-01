@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import appConfig from '../../app.json';
 
 export const GITHUB_REPO = 'Sllyrxck/spacehey-mobile';
@@ -10,6 +11,8 @@ export interface UpdateCheckResult {
   releaseTitle: string;
   releaseNotes: string;
   apkDownloadUrl?: string;
+  ipaDownloadUrl?: string;
+  downloadUrl: string;
   releasePageUrl: string;
 }
 
@@ -45,6 +48,18 @@ export async function checkForGitHubUpdate(): Promise<UpdateCheckResult | null> 
       cache: 'no-store',
     });
 
+    if (res.status === 404) {
+      return {
+        hasUpdate: false,
+        currentVersion: CURRENT_APP_VERSION,
+        latestVersion: CURRENT_APP_VERSION,
+        releaseTitle: `v${CURRENT_APP_VERSION}`,
+        releaseNotes: '',
+        downloadUrl: `https://github.com/${GITHUB_REPO}/releases`,
+        releasePageUrl: `https://github.com/${GITHUB_REPO}/releases`,
+      };
+    }
+
     if (!res.ok) return null;
 
     const data = (await res.json()) as {
@@ -61,8 +76,17 @@ export async function checkForGitHubUpdate(): Promise<UpdateCheckResult | null> 
     const apkAsset = (data.assets || []).find(
       (a) => a.name && a.name.toLowerCase().endsWith('.apk') && a.browser_download_url
     );
+    const ipaAsset = (data.assets || []).find(
+      (a) => a.name && a.name.toLowerCase().endsWith('.ipa') && a.browser_download_url
+    );
 
     const hasUpdate = isNewerVersion(latestVersion, CURRENT_APP_VERSION);
+    const releasePageUrl =
+      data.html_url || `https://github.com/${GITHUB_REPO}/releases/latest`;
+    const downloadUrl =
+      Platform.OS === 'ios'
+        ? ipaAsset?.browser_download_url || releasePageUrl
+        : apkAsset?.browser_download_url || releasePageUrl;
 
     return {
       hasUpdate,
@@ -71,8 +95,9 @@ export async function checkForGitHubUpdate(): Promise<UpdateCheckResult | null> 
       releaseTitle: data.name || `v${latestVersion}`,
       releaseNotes: (data.body || 'Yeni iyileştirmeler ve hata düzeltmeleri.').trim(),
       apkDownloadUrl: apkAsset?.browser_download_url,
-      releasePageUrl:
-        data.html_url || `https://github.com/${GITHUB_REPO}/releases/latest`,
+      ipaDownloadUrl: ipaAsset?.browser_download_url,
+      downloadUrl,
+      releasePageUrl,
     };
   } catch {
     return null;

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -7,6 +7,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,6 +19,12 @@ import { WebView, WebViewMessageEvent, WebViewNavigation, WebViewProps } from 'r
 import { Ionicons } from '@expo/vector-icons';
 import { SPACEHEY_URLS } from '../constants/spacehey';
 import { useAppSettings } from '../context/AppSettingsContext';
+import {
+  fetchOnlineFriends,
+  fetchPartnerPresence,
+  PartnerPresence,
+  SpaceHeyPerson,
+} from '../services/spaceheyApi';
 
 const TypedWebView = WebView as unknown as React.ComponentType<
   WebViewProps & { ref?: React.Ref<WebView> }
@@ -400,11 +407,11 @@ const HEADLESS_IM_BRIDGE_SCRIPT = `
   };
 
   scrapeState();
-  window.__shImInterval = setInterval(scrapeState, 1800);
+  window.__shImInterval = setInterval(scrapeState, 3200);
   if (document.body) {
     window.__shImObserver = new MutationObserver(function() {
       clearTimeout(window.__shDebounce);
-      window.__shDebounce = setTimeout(scrapeState, 160);
+      window.__shDebounce = setTimeout(scrapeState, 180);
     });
     window.__shImObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
@@ -416,13 +423,14 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
   sessionVersion,
   isActive,
   onRequestLogin,
+  onOpenProfile,
   onIncomingMessage,
 }) => {
   const { theme, triggerHaptic } = useAppSettings();
   const webRef = useRef<WebView>(null);
   const flatListRef = useRef<FlatList<ImBubble>>(null);
-  const lastIncomingKeyRef = useRef<string>('');
-  const initialSyncedRef = useRef<boolean>(false);
+  const seenChatCountsRef = useRef<Record<string, number>>({});
+  const [onlineFriends, setOnlineFriends] = useState<SpaceHeyPerson[]>([]);
 
   const [state, setState] = useState<ImBridgeState>({
     type: 'IM_SYNC',
@@ -439,38 +447,109 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
   const [draft, setDraft] = useState('');
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [statusDraft, setStatusDraft] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [slowLoading, setSlowLoading] = useState(false);
+  const [partnerPresence, setPartnerPresence] = useState<PartnerPresence | null>(null);
+  const prevSessionRef = useRef(sessionVersion);
 
   useEffect(() => {
-    webRef.current?.reload();
+    // Only force-reload WebView when sessionVersion actually increments (after login)
+    if (prevSessionRef.current !== sessionVersion) {
+      prevSessionRef.current = sessionVersion;
+      setState((prev) => ({ ...prev, view: 'loading' }));
+      webRef.current?.reload();
+    }
+
+    let mounted = true;
+    const syncOnline = () => {
+      fetchOnlineFriends()
+        .then((list) => {
+          if (mounted) setOnlineFriends(list);
+        })
+        .catch(() => {});
+    };
+    syncOnline();
+    const timer = setInterval(syncOnline, 60000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
   }, [sessionVersion]);
+
+  // Safety net: if IM bridge is still loading after 3.5s, re-inject script; after 7s show manual retry
+  useEffect(() => {
+    if (state.view !== 'loading') {
+      setSlowLoading(false);
+      return;
+    }
+    const t1 = setTimeout(() => {
+      webRef.current?.injectJavaScript(HEADLESS_IM_BRIDGE_SCRIPT);
+    }, 3500);
+    const t2 = setTimeout(() => {
+      setSlowLoading(true);
+    }, 7000);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [state.view]);
+
+  // Fetch real online / "Last Active" status whenever entering a chat room
+  useEffect(() => {
+    if (state.view !== 'chat' || !state.chatPartnerName) {
+      setPartnerPresence(null);
+      return;
+    }
+    let active = true;
+    fetchPartnerPresence(state.chatPartnerName)
+      .then((res) => {
+        if (active) setPartnerPresence(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [state.view, state.chatPartnerName]);
+
+  const handleManualRefresh = useCallback(() => {
+    triggerHaptic('light');
+    setRefreshing(true);
+    setSlowLoading(false);
+    webRef.current?.reload();
+    fetchOnlineFriends()
+      .then((list) => setOnlineFriends(list))
+      .catch(() => {})
+      .finally(() => setTimeout(() => setRefreshing(false), 900));
+  }, [triggerHaptic]);
 
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => {
       try {
         const parsed = JSON.parse(event.nativeEvent.data) as ImBridgeState;
         if (parsed?.type === 'IM_SYNC') {
-          // Detect brand-new incoming message and fire live notification!
-          if (parsed.view === 'chat' && parsed.messages.length > 0) {
+          // Only notify when an already-loaded chat receives a genuinely NEW incoming message
+          if (parsed.view === 'chat' && parsed.messages.length > 0 && parsed.chatPartnerName) {
+            const partner = parsed.chatPartnerName;
             const incomingMsgs = parsed.messages.filter((m) => !m.isMine);
-            const latest = incomingMsgs[incomingMsgs.length - 1];
-            if (latest) {
-              const sig = `chat|${parsed.chatPartnerName}|${latest.text}|${incomingMsgs.length}`;
-              if (initialSyncedRef.current && lastIncomingKeyRef.current && lastIncomingKeyRef.current !== sig) {
-                onIncomingMessage?.(parsed.chatPartnerName || 'SpaceHey IM', latest.text);
+            const prevCount = seenChatCountsRef.current[partner];
+            if (prevCount !== undefined && incomingMsgs.length > prevCount) {
+              const latest = incomingMsgs[incomingMsgs.length - 1];
+              if (latest) {
+                onIncomingMessage?.(partner, latest.text);
               }
-              lastIncomingKeyRef.current = sig;
-              initialSyncedRef.current = true;
             }
-          } else if (parsed.view === 'inbox' && parsed.chats.length > 0) {
-            const sig = `inbox|${parsed.chats.map((c) => `${c.name}:${c.subtitle || ''}`).join('|')}`;
-            if (initialSyncedRef.current && lastIncomingKeyRef.current && lastIncomingKeyRef.current.startsWith('inbox|') && lastIncomingKeyRef.current !== sig) {
-              const first = parsed.chats[0];
-              onIncomingMessage?.(first.name, first.subtitle || 'Yeni mesajın var!');
-            }
-            lastIncomingKeyRef.current = sig;
-            initialSyncedRef.current = true;
+            seenChatCountsRef.current[partner] = incomingMsgs.length;
           }
-          setState(parsed);
+          setState((prev) => ({
+            ...parsed,
+            // Preserve valid avatar & chats if a transient frame returns empty on 'all'
+            meName: parsed.meName || prev.meName,
+            meAvatar: parsed.meAvatar || prev.meAvatar,
+            chats:
+              parsed.chats.length > 0 || parsed.activeFilter === 'favs'
+                ? parsed.chats
+                : prev.chats,
+          }));
         }
       } catch {
         // Ignore non-JSON
@@ -541,11 +620,60 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
     );
   };
 
-  const filteredChats = state.chats.filter((c) =>
-    !searchQuery.trim()
-      ? true
-      : c.name.toLowerCase().includes(searchQuery.trim().toLowerCase())
+  const filteredChats = useMemo(
+    () =>
+      state.chats.filter((c) =>
+        !searchQuery.trim()
+          ? true
+          : c.name.toLowerCase().includes(searchQuery.trim().toLowerCase())
+      ),
+    [state.chats, searchQuery]
   );
+
+  const noteStripItems = useMemo(() => {
+    const items: {
+      key: string;
+      name: string;
+      avatar?: string;
+      note?: string;
+      isOnline: boolean;
+      chat?: ImChatSummary;
+      userId?: string;
+    }[] = [];
+    const seen = new Set<string>();
+
+    for (const f of onlineFriends) {
+      const norm = f.name.trim().toLowerCase();
+      seen.add(norm);
+      const matchingChat = state.chats.find((c) => c.name.trim().toLowerCase() === norm);
+      items.push({
+        key: `online-${f.id}`,
+        name: f.name,
+        avatar: f.avatar || matchingChat?.avatar,
+        note: matchingChat?.subtitle,
+        isOnline: true,
+        chat: matchingChat,
+        userId: f.id,
+      });
+    }
+
+    for (const c of state.chats) {
+      const norm = c.name.trim().toLowerCase();
+      if (seen.has(norm)) continue;
+      if (!c.subtitle && !c.isOnline) continue;
+      seen.add(norm);
+      items.push({
+        key: `note-${c.index}-${c.name}`,
+        name: c.name,
+        avatar: c.avatar,
+        note: c.subtitle,
+        isOnline: !!c.isOnline,
+        chat: c,
+      });
+    }
+
+    return items;
+  }, [onlineFriends, state.chats]);
 
   // Hidden headless IM engine WebView
   const hiddenBridge =
@@ -625,6 +753,16 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
           <Text style={[styles.cardSub, { color: theme.textMuted }]}>
             Sohbetlerin getiriliyor...
           </Text>
+          {slowLoading && (
+            <TouchableOpacity
+              style={[styles.retryBtn, { backgroundColor: theme.primary }]}
+              onPress={handleManualRefresh}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="refresh" size={16} color="#FFFFFF" />
+              <Text style={styles.retryBtnText}>Yeniden Bağlan</Text>
+            </TouchableOpacity>
+          )}
         </View>
       ) : state.view === 'chat' ? (
         /* ==================== 100% NATIVE INSTAGRAM-DM CHAT ROOM ==================== */
@@ -643,27 +781,50 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
               <Ionicons name="arrow-back" size={22} color={theme.text} />
             </TouchableOpacity>
 
-            {state.chatPartnerAvatar ? (
-              <Image source={{ uri: state.chatPartnerAvatar }} style={styles.chatHeaderAvatar} />
-            ) : (
-              <View style={[styles.chatHeaderAvatarFallback, { backgroundColor: theme.primary }]}>
-                <Text style={styles.avatarLetter}>
-                  {(state.chatPartnerName || 'S').charAt(0).toUpperCase()}
-                </Text>
-              </View>
-            )}
+            <TouchableOpacity
+              style={styles.chatHeaderProfileTap}
+              activeOpacity={0.75}
+              onPress={() => {
+                if (partnerPresence?.userId) {
+                  triggerHaptic('light');
+                  onOpenProfile(partnerPresence.userId);
+                }
+              }}
+            >
+              {state.chatPartnerAvatar ? (
+                <Image source={{ uri: state.chatPartnerAvatar }} style={styles.chatHeaderAvatar} />
+              ) : (
+                <View style={[styles.chatHeaderAvatarFallback, { backgroundColor: theme.primary }]}>
+                  <Text style={styles.avatarLetter}>
+                    {(state.chatPartnerName || 'S').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+              )}
 
-            <View style={styles.chatHeaderMeta}>
-              <Text style={[styles.chatHeaderName, { color: theme.text }]} numberOfLines={1}>
-                {state.chatPartnerName}
-              </Text>
-              <View style={styles.chatHeaderSubRow}>
-                <View style={[styles.activeDot, { backgroundColor: theme.onlineGreen }]} />
-                <Text style={[styles.chatHeaderSub, { color: theme.textMuted }]}>
-                  SpaceHey IM
+              <View style={styles.chatHeaderMeta}>
+                <Text style={[styles.chatHeaderName, { color: theme.text }]} numberOfLines={1}>
+                  {state.chatPartnerName}
                 </Text>
+                <View style={styles.chatHeaderSubRow}>
+                  {partnerPresence?.isOnline && (
+                    <View style={[styles.activeDot, { backgroundColor: theme.onlineGreen }]} />
+                  )}
+                  <Text
+                    style={[
+                      styles.chatHeaderSub,
+                      {
+                        color: partnerPresence?.isOnline
+                          ? theme.onlineGreen
+                          : theme.textMuted,
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {partnerPresence ? partnerPresence.label : 'Durum kontrol ediliyor...'}
+                  </Text>
+                </View>
               </View>
-            </View>
+            </TouchableOpacity>
           </View>
 
           {/* Messages List */}
@@ -756,6 +917,14 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
           keyExtractor={(item) => `${item.index}-${item.name}`}
           contentContainerStyle={styles.inboxContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleManualRefresh}
+              tintColor={theme.primary}
+              colors={[theme.primary]}
+            />
+          }
           ListHeaderComponent={
             <View style={styles.inboxHeader}>
               {/* Instagram Notes (Status) Horizontal Strip */}
@@ -819,65 +988,69 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                   </Text>
                 </TouchableOpacity>
 
-                {/* Friends' Notes / Online Strip — only show friends with an actual note or online */}
-                {state.chats
-                  .filter((c) => !!c.subtitle || !!c.isOnline)
-                  .map((chat) => (
-                    <TouchableOpacity
-                      key={`note-${chat.index}-${chat.name}`}
-                      style={styles.noteItem}
-                      activeOpacity={0.82}
-                      onPress={() => openChat(chat)}
-                    >
-                      {chat.subtitle ? (
+                {/* Friends' Notes & Real Online Friends Strip */}
+                {noteStripItems.map((item) => (
+                  <TouchableOpacity
+                    key={item.key}
+                    style={styles.noteItem}
+                    activeOpacity={0.82}
+                    onPress={() => {
+                      if (item.chat) openChat(item.chat);
+                      else if (item.userId) {
+                        triggerHaptic('light');
+                        onOpenProfile(item.userId);
+                      }
+                    }}
+                  >
+                    {item.note ? (
+                      <View
+                        style={[
+                          styles.noteBubble,
+                          {
+                            backgroundColor: theme.primarySoft,
+                            borderColor: theme.primary,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[styles.noteBubbleText, { color: theme.text }]}
+                          numberOfLines={2}
+                        >
+                          {item.note}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.noteBubbleSpacer} />
+                    )}
+                    <View style={styles.noteAvatarWrap}>
+                      {item.avatar ? (
+                        <Image source={{ uri: item.avatar }} style={styles.noteAvatar} />
+                      ) : (
                         <View
                           style={[
-                            styles.noteBubble,
-                            {
-                              backgroundColor: theme.primarySoft,
-                              borderColor: theme.primary,
-                            },
+                            styles.noteAvatarFallback,
+                            { backgroundColor: theme.accentOrange },
                           ]}
                         >
-                          <Text
-                            style={[styles.noteBubbleText, { color: theme.text }]}
-                            numberOfLines={2}
-                          >
-                            {chat.subtitle}
+                          <Text style={styles.noteAvatarLetter}>
+                            {item.name.charAt(0).toUpperCase()}
                           </Text>
                         </View>
-                      ) : (
-                        <View style={styles.noteBubbleSpacer} />
                       )}
-                      <View style={styles.noteAvatarWrap}>
-                        {chat.avatar ? (
-                          <Image source={{ uri: chat.avatar }} style={styles.noteAvatar} />
-                        ) : (
-                          <View
-                            style={[
-                              styles.noteAvatarFallback,
-                              { backgroundColor: theme.accentOrange },
-                            ]}
-                          >
-                            <Text style={styles.noteAvatarLetter}>
-                              {chat.name.charAt(0).toUpperCase()}
-                            </Text>
-                          </View>
-                        )}
-                        {chat.isOnline && (
-                          <View
-                            style={[
-                              styles.noteOnlineDot,
-                              { backgroundColor: theme.onlineGreen, borderColor: theme.background },
-                            ]}
-                          />
-                        )}
-                      </View>
-                      <Text style={[styles.noteLabel, { color: theme.text }]} numberOfLines={1}>
-                        {chat.name}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                      {item.isOnline && (
+                        <View
+                          style={[
+                            styles.noteOnlineDot,
+                            { backgroundColor: theme.onlineGreen, borderColor: theme.background },
+                          ]}
+                        />
+                      )}
+                    </View>
+                    <Text style={[styles.noteLabel, { color: theme.text }]} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
               </ScrollView>
 
               {/* Search Bar */}
@@ -1061,7 +1234,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   hiddenContainer: {
-    display: 'none',
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    opacity: 0,
+    zIndex: -10,
   },
   hiddenBridge: {
     position: 'absolute',
@@ -1121,6 +1300,20 @@ const styles = StyleSheet.create({
   loginBtnText: {
     color: '#FFFFFF',
     fontSize: 14.5,
+    fontWeight: '800',
+  },
+  retryBtn: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
     fontWeight: '800',
   },
   // Inbox + Instagram Notes
@@ -1291,6 +1484,12 @@ const styles = StyleSheet.create({
   },
   chatBackBtn: {
     padding: 4,
+  },
+  chatHeaderProfileTap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   chatHeaderAvatar: {
     width: 38,

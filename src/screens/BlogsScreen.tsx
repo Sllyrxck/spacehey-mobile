@@ -346,6 +346,10 @@ export const BlogsScreen: React.FC<BlogsScreenProps> = ({ onOpenPost, onOpenProf
         ListHeaderComponent={renderHeader}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        removeClippedSubviews
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}

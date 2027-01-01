@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,7 +26,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ update, onClose }) => 
 
   const handleInstall = () => {
     triggerHaptic('medium');
-    const url = update.apkDownloadUrl || update.releasePageUrl;
+    const url = update.downloadUrl || update.releasePageUrl;
     Linking.openURL(url).catch(() => {});
     onClose();
   };
@@ -68,7 +69,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ update, onClose }) => 
             activeOpacity={0.85}
           >
             <Ionicons name="download-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.updateBtnText}>Güncelle (APK İndir)</Text>
+            <Text style={styles.updateBtnText}>
+              {Platform.OS === 'ios' ? 'Güncelle (iOS IPA İndir)' : 'Güncelle (APK İndir)'}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.laterBtn} onPress={onClose}>

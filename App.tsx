@@ -96,17 +96,19 @@ const SpaceHeyAppShell: React.FC = () => {
     };
 
     checkRequests();
-    const timer = setInterval(checkRequests, 45000);
-    return () => clearInterval(timer);
+    const timer = setInterval(checkRequests, 60000);
+    return () => {
+      clearInterval(timer);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, [sessionVersion, showInAppToast]);
 
   const handleIncomingMessage = useCallback(
     (sender: string, preview: string) => {
+      if (activeTab === 'messages') return;
       sendLocalNotification(`💬 ${sender}`, preview);
-      if (activeTab !== 'messages') {
-        setMsgBadge((c) => c + 1);
-        showInAppToast(`💬 ${sender}`, preview, 'messages');
-      }
+      setMsgBadge((c) => c + 1);
+      showInAppToast(`💬 ${sender}`, preview, 'messages');
     },
     [activeTab, showInAppToast]
   );
