@@ -3,12 +3,14 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Switch,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppSettings } from '../context/AppSettingsContext';
 import {
@@ -21,6 +23,7 @@ interface SettingsModalProps {
   visible: boolean;
   onClose: () => void;
   onOpenLogin: () => void;
+  onOpenBugReport: () => void;
   onUpdateFound: (update: UpdateCheckResult) => void;
 }
 
@@ -28,8 +31,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   visible,
   onClose,
   onOpenLogin,
+  onOpenBugReport,
   onUpdateFound,
 }) => {
+  const insets = useSafeAreaInsets();
   const { settings, theme, updateSetting, triggerHaptic } = useAppSettings();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
@@ -57,7 +62,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: theme.surface, borderColor: theme.borderStrong },
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.borderStrong,
+              paddingBottom: Math.max(insets.bottom, 16) + 16,
+            },
           ]}
         >
           <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
@@ -71,6 +80,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Ionicons name="close" size={22} color={theme.textMuted} />
             </TouchableOpacity>
           </View>
+
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
 
           <Text style={[styles.sectionTitle, { color: theme.textMuted }]}>GÖRÜNÜM TEMASI</Text>
           <View style={styles.themeRow}>
@@ -183,6 +194,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </TouchableOpacity>
 
           <TouchableOpacity
+            style={[
+              styles.updateRowBtn,
+              { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
+            ]}
+            onPress={() => {
+              triggerHaptic('light');
+              onOpenBugReport();
+            }}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="bug-outline" size={18} color={theme.accentOrange} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>
+                Hata Bildir (Bug Report)
+              </Text>
+              <Text style={[styles.rowDesc, { color: theme.textMuted }]}>
+                Sorunu tek tıkla GitHub Issues'a veya sohbete gönder
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={17} color={theme.textMuted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
             style={[styles.loginBtn, { backgroundColor: theme.primary }]}
             onPress={() => {
               triggerHaptic('light');
@@ -194,6 +228,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <Ionicons name="log-in-outline" size={18} color="#FFFFFF" />
             <Text style={styles.loginBtnText}>SpaceHey Hesabını Bağla / Değiştir</Text>
           </TouchableOpacity>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -206,13 +241,17 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    maxHeight: '88%',
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     borderTopWidth: 1.5,
     paddingHorizontal: 16,
     paddingTop: 10,
-    paddingBottom: 28,
     gap: 12,
+  },
+  scrollContent: {
+    gap: 12,
+    paddingBottom: 4,
   },
   handle: {
     alignSelf: 'center',

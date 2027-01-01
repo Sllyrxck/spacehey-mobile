@@ -1,0 +1,87 @@
+{
+  "project_root": ".",
+  "app": {
+    "name": "SpaceHey Mobile",
+    "package_name": "com.spacehey.mobileclient",
+    "main_activity": ".MainActivity"
+  },
+  "build": {
+    "unit_test_cmd": "npx tsc --noEmit",
+    "debug_build_cmd": "npx expo prebuild --platform android --non-interactive && cd android && ./gradlew assembleDebug",
+    "release_build_cmd": "npx expo prebuild --platform android --non-interactive && cd android && ./gradlew assembleRelease",
+    "debug_apk_path": "android/app/build/outputs/apk/debug/app-debug.apk",
+    "release_apk_path": "android/app/build/outputs/apk/release/app-release.apk"
+  },
+  "emulator": {
+    "avd_name": "SpaceHey_Pixel",
+    "snapshot": "",
+    "gpu_mode": "host",
+    "boot_timeout_sec": 180,
+    "extra_args": []
+  },
+  "gates": {
+    "max_ttid_ms": 4000,
+    "max_pss_mb": 450,
+    "zero_crash_anr": true,
+    "perf_log_tag": ""
+  },
+  "flows": [
+    {
+      "name": "blogs_home",
+      "action": "screenshot",
+      "wait_sec": 3,
+      "assert_text_present": ["SpaceHey"],
+      "assert_text_absent": ["has stopped", "isn't responding"]
+    },
+    {
+      "name": "scroll_blogs",
+      "action": "swipe",
+      "wait_sec": 1.5
+    },
+    {
+      "name": "tab_explore",
+      "action": "tap_any",
+      "target": "Keşfet",
+      "wait_sec": 2.5
+    },
+    {
+      "name": "tab_messages",
+      "action": "tap_any",
+      "target": "Mesajlar",
+      "wait_sec": 2.5
+    },
+    {
+      "name": "tab_notifications",
+      "action": "tap_any",
+      "target": "Bildirimler",
+      "wait_sec": 2.5
+    },
+    {
+      "name": "tab_profile",
+      "action": "tap_any",
+      "target": "Profil",
+      "wait_sec": 2.5
+    },
+    {
+      "name": "toggle_theme",
+      "action": "tap_desc",
+      "target": "Tema değiştir",
+      "wait_sec": 1.5,
+      "optional": true
+    },
+    {
+      "name": "open_settings",
+      "action": "tap_desc",
+      "target": "Ayarlar",
+      "wait_sec": 2.0,
+      "optional": true
+    },
+    {
+      "name": "open_bug_report",
+      "action": "tap_any",
+      "target": "Hata Bildir",
+      "wait_sec": 2.0,
+      "optional": true
+    }
+  ]
+}

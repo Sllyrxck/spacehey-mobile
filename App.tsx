@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppState, BackHandler, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,6 +7,7 @@ import { TABS, TabKey } from './src/constants/spacehey';
 import { AppSettingsProvider, useAppSettings } from './src/context/AppSettingsContext';
 import { BlogPostSummary, fetchNotifications } from './src/services/spaceheyApi';
 import { initNotifications, sendLocalNotification } from './src/services/notificationsService';
+import { registerBackgroundCheckAsync } from './src/services/backgroundSyncService';
 import {
   checkForGitHubUpdate,
   CURRENT_APP_VERSION,
@@ -15,6 +16,7 @@ import {
 import { TopBar } from './src/components/TopBar';
 import { BottomTabBar } from './src/components/BottomTabBar';
 import { SettingsModal } from './src/components/SettingsModal';
+import { BugReportModal } from './src/components/BugReportModal';
 import { UpdateModal } from './src/components/UpdateModal';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { BlogsScreen } from './src/screens/BlogsScreen';
@@ -38,6 +40,7 @@ const SpaceHeyAppShell: React.FC = () => {
   const [viewingProfileId, setViewingProfileId] = useState<string | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [bugReportOpen, setBugReportOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [pendingUpdate, setPendingUpdate] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -70,9 +73,10 @@ const SpaceHeyAppShell: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  // Initialize local Android/iOS notifications & poll friend requests / notifications
+  // Initialize local Android/iOS notifications, 15-min background check & poll friend requests
   useEffect(() => {
     initNotifications().catch(() => {});
+    registerBackgroundCheckAsync().catch(() => {});
 
     const checkRequests = async () => {
       try {
@@ -105,6 +109,12 @@ const SpaceHeyAppShell: React.FC = () => {
 
   const handleIncomingMessage = useCallback(
     (sender: string, preview: string) => {
+      const isAppBackground = AppState.currentState !== 'active';
+      if (isAppBackground) {
+        sendLocalNotification(`💬 ${sender}`, preview);
+        setMsgBadge((c) => c + 1);
+        return;
+      }
       if (activeTab === 'messages') return;
       sendLocalNotification(`💬 ${sender}`, preview);
       setMsgBadge((c) => c + 1);
@@ -282,7 +292,17 @@ const SpaceHeyAppShell: React.FC = () => {
           setSettingsOpen(false);
           setLoginOpen(true);
         }}
+        onOpenBugReport={() => {
+          setSettingsOpen(false);
+          setBugReportOpen(true);
+        }}
         onUpdateFound={(upd) => setPendingUpdate(upd)}
+      />
+
+      <BugReportModal
+        visible={bugReportOpen}
+        currentScreen={headerTitle}
+        onClose={() => setBugReportOpen(false)}
       />
 
       <UpdateModal

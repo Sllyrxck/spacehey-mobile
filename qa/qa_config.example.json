@@ -1,0 +1,63 @@
+{
+  "project_root": ".",
+  "app": {
+    "name": "MyAndroidApp",
+    "package_name": "com.example.myapp",
+    "main_activity": ".MainActivity"
+  },
+  "build": {
+    "unit_test_cmd": "./gradlew testDebugUnitTest",
+    "debug_build_cmd": "./gradlew assembleDebug",
+    "release_build_cmd": "./gradlew assembleRelease",
+    "debug_apk_path": "app/build/outputs/apk/debug/app-debug.apk",
+    "release_apk_path": "app/build/outputs/apk/release/app-release.apk"
+  },
+  "emulator": {
+    "avd_name": "test_avd",
+    "snapshot": "",
+    "gpu_mode": "auto",
+    "boot_timeout_sec": 180,
+    "extra_args": []
+  },
+  "gates": {
+    "max_ttid_ms": 3000,
+    "max_pss_mb": 350,
+    "zero_crash_anr": true,
+    "perf_log_tag": ""
+  },
+  "flows": [
+    {
+      "name": "home_screen",
+      "action": "screenshot",
+      "wait_sec": 3,
+      "assert_text_present": [],
+      "assert_text_absent": ["has stopped", "isn't responding"]
+    },
+    {
+      "name": "scroll_feed",
+      "action": "swipe",
+      "wait_sec": 1.5
+    },
+    {
+      "name": "open_settings",
+      "action": "tap_any",
+      "target": "Settings",
+      "wait_sec": 2,
+      "optional": true
+    },
+    {
+      "name": "rotate_landscape",
+      "action": "rotate",
+      "target": "landscape",
+      "wait_sec": 2,
+      "optional": true
+    },
+    {
+      "name": "rotate_portrait",
+      "action": "rotate",
+      "target": "portrait",
+      "wait_sec": 1.5,
+      "optional": true
+    }
+  ]
+}

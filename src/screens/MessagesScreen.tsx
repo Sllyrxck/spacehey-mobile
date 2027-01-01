@@ -77,6 +77,34 @@ const HEADLESS_IM_BRIDGE_SCRIPT = `
   if (window.__shImInterval) clearInterval(window.__shImInterval);
   if (window.__shImObserver) window.__shImObserver.disconnect();
 
+  // Intercept browser Web Notifications fired by im.spacehey.com and forward to React Native
+  if (!window.__shNotifPatched) {
+    window.__shNotifPatched = true;
+    try {
+      var NativeNotif = window.Notification;
+      var PatchedNotif = function(title, options) {
+        try {
+          if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'IM_WEB_NOTIF',
+              title: String(title || 'SpaceHey Mesaj'),
+              body: String((options && options.body) || 'Yeni bir mesajın var')
+            }));
+          }
+        } catch (e) {}
+        if (typeof NativeNotif === 'function') {
+          try { return new NativeNotif(title, options); } catch (e) {}
+        }
+      };
+      PatchedNotif.permission = 'granted';
+      PatchedNotif.requestPermission = function(cb) {
+        if (typeof cb === 'function') cb('granted');
+        return Promise.resolve('granted');
+      };
+      window.Notification = PatchedNotif;
+    } catch (e) {}
+  }
+
   function textOf(el) {
     return el ? (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim() : '';
   }
@@ -180,10 +208,14 @@ const HEADLESS_IM_BRIDGE_SCRIPT = `
       var subtitle = lines.length > 1 ? lines.slice(1).join(' • ') : '';
       if (!name || seenNames[name]) continue;
       seenNames[name] = true;
-      // Detect real online status indicator inside the chat row
+      // Detect real online status & unread indicator inside the chat row
       var rowHtml = (el.innerHTML || '').toLowerCase();
       var isOnline = rowHtml.indexOf('online') !== -1 || !!el.querySelector('.online, [class*="online"], [style*="green"], [style*="#22c55e"], [style*="#34d399"]');
-      rows.push({ el: el, name: name, avatar: img.src || '', subtitle: subtitle, isOnline: isOnline });
+      var isUnread =
+        rowHtml.indexOf('unread') !== -1 ||
+        !!el.querySelector('.unread, [class*="unread"], [class*="badge"], .new-message, b, strong') ||
+        (parseInt(window.getComputedStyle(el).fontWeight || '400', 10) >= 600);
+      rows.push({ el: el, name: name, avatar: img.src || '', subtitle: subtitle, isOnline: isOnline, unread: isUnread });
     }
     return rows;
   }
@@ -326,7 +358,7 @@ const HEADLESS_IM_BRIDGE_SCRIPT = `
       var rows = getChatRows();
       window.__shChatRowEls = rows;
       var chats = rows.map(function(r, idx) {
-        return { index: idx, name: r.name, avatar: r.avatar, subtitle: r.subtitle, unread: false, isOnline: !!r.isOnline };
+        return { index: idx, name: r.name, avatar: r.avatar, subtitle: r.subtitle, unread: !!r.unread, isOnline: !!r.isOnline };
       });
 
       if (meName) window.__shMeName = meName;
@@ -490,6 +522,8 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
   const webRef = useRef<WebView>(null);
   const flatListRef = useRef<FlatList<ImBubble>>(null);
   const seenChatCountsRef = useRef<Record<string, number>>({});
+  const inboxSnapshotRef = useRef<Record<string, { subtitle: string; unread: boolean }> | null>(null);
+  const lastNotifRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   const [onlineFriends, setOnlineFriends] = useState<SpaceHeyPerson[]>([]);
 
   const [state, setState] = useState<ImBridgeState>({
@@ -582,12 +616,36 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
       .finally(() => setTimeout(() => setRefreshing(false), 900));
   }, [triggerHaptic]);
 
+  const emitIncomingOnce = useCallback(
+    (sender: string, preview: string) => {
+      const cleanSender = sender.trim() || 'SpaceHey';
+      const cleanPreview = preview.trim() || 'Yeni bir mesajın var';
+      const key = `${cleanSender}::${cleanPreview}`;
+      const now = Date.now();
+      if (lastNotifRef.current.key === key && now - lastNotifRef.current.at < 8000) {
+        return;
+      }
+      lastNotifRef.current = { key, at: now };
+      onIncomingMessage?.(cleanSender, cleanPreview);
+    },
+    [onIncomingMessage]
+  );
+
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => {
       try {
-        const parsed = JSON.parse(event.nativeEvent.data) as ImBridgeState;
+        const raw = JSON.parse(event.nativeEvent.data) as
+          | ImBridgeState
+          | { type: 'IM_WEB_NOTIF'; title?: string; body?: string };
+
+        if (raw?.type === 'IM_WEB_NOTIF') {
+          emitIncomingOnce(raw.title || 'SpaceHey', raw.body || 'Yeni mesaj');
+          return;
+        }
+
+        const parsed = raw as ImBridgeState;
         if (parsed?.type === 'IM_SYNC') {
-          // Only notify when an already-loaded chat receives a genuinely NEW incoming message
+          // 1. Detect new incoming message while viewing a specific chat
           if (parsed.view === 'chat' && parsed.messages.length > 0 && parsed.chatPartnerName) {
             const partner = parsed.chatPartnerName;
             const incomingMsgs = parsed.messages.filter((m) => !m.isMine);
@@ -595,11 +653,34 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
             if (prevCount !== undefined && incomingMsgs.length > prevCount) {
               const latest = incomingMsgs[incomingMsgs.length - 1];
               if (latest) {
-                onIncomingMessage?.(partner, latest.text);
+                emitIncomingOnce(partner, latest.text);
               }
             }
             seenChatCountsRef.current[partner] = incomingMsgs.length;
           }
+
+          // 2. Detect new incoming message while in inbox (or on another tab like Blogs/Explore)
+          if (parsed.view === 'inbox' && parsed.chats.length > 0) {
+            const prevSnap = inboxSnapshotRef.current;
+            const nextSnap: Record<string, { subtitle: string; unread: boolean }> = {};
+            for (const c of parsed.chats) {
+              const sub = (c.subtitle || '').trim();
+              const unread = !!c.unread;
+              nextSnap[c.name] = { subtitle: sub, unread };
+
+              if (prevSnap) {
+                const old = prevSnap[c.name];
+                const isNewChatAtTop = !old && c.index === 0;
+                const subtitleChanged = !!old && !!sub && sub !== old.subtitle;
+                const becameUnread = !!old && unread && !old.unread;
+                if (isNewChatAtTop || subtitleChanged || becameUnread) {
+                  emitIncomingOnce(c.name, sub || 'Sana yeni bir mesaj gönderdi');
+                }
+              }
+            }
+            inboxSnapshotRef.current = nextSnap;
+          }
+
           setState((prev) => ({
             ...parsed,
             // Preserve valid avatar & chats if a transient frame returns empty on 'all'
@@ -615,7 +696,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
         // Ignore non-JSON
       }
     },
-    [onIncomingMessage]
+    [emitIncomingOnce]
   );
 
   const handleNavChange = useCallback((nav: WebViewNavigation) => {
