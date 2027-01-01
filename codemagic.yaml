@@ -1,0 +1,48 @@
+workflows:
+  ios-ipa-release:
+    name: SpaceHey Mobile iOS IPA (Unsigned)
+    max_build_duration: 45
+    instance_type: mac_mini_m2
+    environment:
+      node: 22.14.0
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Install JS dependencies
+        script: npm ci
+
+      - name: Expo Prebuild (iOS)
+        script: npx expo prebuild --platform ios --non-interactive
+
+      - name: Install CocoaPods
+        script: |
+          cd ios
+          pod install
+
+      - name: Build Unsigned iOS App
+        script: |
+          cd ios
+          WORKSPACE=$(find . -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        script: |
+          VERSION=$(node -p "require('./app.json').expo.version")
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry "SpaceHey-Mobile-v${VERSION}.ipa" Payload
+          rm -rf Payload
+          ls -lh "SpaceHey-Mobile-v${VERSION}.ipa"
+    artifacts:
+      - SpaceHey-Mobile-*.ipa
