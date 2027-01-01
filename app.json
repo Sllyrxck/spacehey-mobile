@@ -2,14 +2,14 @@
   "expo": {
     "name": "SpaceHey Mobile",
     "slug": "spacehey-mobile",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.spacehey.mobileclient",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true
@@ -18,7 +18,7 @@
     },
     "android": {
       "package": "com.spacehey.mobileclient",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#1D4ED8",
         "foregroundImage": "./assets/android-icon-foreground.png",

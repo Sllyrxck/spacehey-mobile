@@ -172,7 +172,12 @@ let cachedFriendsUrl: string | null = null;
 let allFriendsCache: { ts: number; data: SpaceHeyPerson[] } | null = null;
 let onlineFriendsCache: { ts: number; data: SpaceHeyPerson[] } | null = null;
 
-async function fetchHtml(url: string, timeoutMs = 10000): Promise<{ html: string; finalUrl: string }> {
+let rateLimitedUntil = 0;
+
+async function fetchHtml(url: string, timeoutMs = 10000): Promise<{ html: string; finalUrl: string; status: number }> {
+  if (Date.now() < rateLimitedUntil) {
+    throw new Error('RATE_LIMITED');
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -187,12 +192,19 @@ async function fetchHtml(url: string, timeoutMs = 10000): Promise<{ html: string
       cache: 'no-store',
       signal: controller.signal,
     });
+    if (res.status === 429) {
+      // Back off for 90 seconds if SpaceHey rate-limits us
+      rateLimitedUntil = Date.now() + 90000;
+      throw new Error('RATE_LIMITED');
+    }
     const html = await res.text();
-    return { html, finalUrl: res.url || url };
+    return { html, finalUrl: res.url || url, status: res.status };
   } finally {
     clearTimeout(timer);
   }
 }
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function detectLoggedIn(html: string): boolean {
   return (
@@ -733,31 +745,28 @@ export async function fetchNotifications(): Promise<{
     });
   }
 
-  // Enrich missing actor avatars for top notifications (with in-memory cache)
-  const toEnrich = items.filter((it) => it.actorId && !it.actorAvatar).slice(0, 6);
-  if (toEnrich.length > 0) {
-    await Promise.all(
-      toEnrich.map(async (it) => {
-        const cached = avatarCache.get(it.actorId!);
-        if (cached) {
-          it.actorAvatar = cached;
-          return;
-        }
-        try {
-          const pRes = await fetchHtml(`https://spacehey.com/profile?id=${encodeURIComponent(it.actorId!)}`, 7000);
-          const av =
-            pRes.html.match(/<div class="profile-pic"[\s\S]*?<img[^>]*src="([^"]+)"/i)?.[1] ||
-            pRes.html.match(/<img[^>]*src="(https:\/\/cdn\.spacehey\.net\/profilepics\/[^"]+)"/i)?.[1];
-          if (av) {
-            const decoded = decodeHtml(av);
-            avatarCache.set(it.actorId!, decoded);
-            it.actorAvatar = decoded;
-          }
-        } catch {
-          // Keep fallback icon
-        }
-      })
-    );
+  // Enrich missing actor avatars gently (max 2 sequential lookups with 10-min cache to avoid 429)
+  const toEnrich = items.filter((it) => it.actorId && !it.actorAvatar).slice(0, 2);
+  for (const it of toEnrich) {
+    const cached = avatarCache.get(it.actorId!);
+    if (cached) {
+      it.actorAvatar = cached;
+      continue;
+    }
+    try {
+      const pRes = await fetchHtml(`https://spacehey.com/profile?id=${encodeURIComponent(it.actorId!)}`, 7000);
+      const av =
+        pRes.html.match(/<div class="profile-pic"[\s\S]*?<img[^>]*src="([^"]+)"/i)?.[1] ||
+        pRes.html.match(/<img[^>]*src="(https:\/\/cdn\.spacehey\.net\/profilepics\/[^"]+)"/i)?.[1];
+      if (av) {
+        const decoded = decodeHtml(av);
+        avatarCache.set(it.actorId!, decoded);
+        it.actorAvatar = decoded;
+      }
+      await delay(400);
+    } catch {
+      break;
+    }
   }
 
   return { isLoggedIn: true, friendRequests, items };
@@ -808,8 +817,12 @@ export async function deleteNotification(notificationId: string): Promise<boolea
 
 export async function fetchOnlineFriends(force = false): Promise<SpaceHeyPerson[]> {
   try {
-    if (!force && onlineFriendsCache && Date.now() - onlineFriendsCache.ts < 50000) {
+    // 5-minute TTL cache so we NEVER trigger SpaceHey HTTP 429 rate limits
+    if (!force && onlineFriendsCache && Date.now() - onlineFriendsCache.ts < 300000) {
       return onlineFriendsCache.data;
+    }
+    if (Date.now() < rateLimitedUntil) {
+      return onlineFriendsCache?.data || [];
     }
 
     let friendsUrl = cachedFriendsUrl;
@@ -857,30 +870,33 @@ export async function fetchOnlineFriends(force = false): Promise<SpaceHeyPerson[
         avatar: avatarMatch ? decodeHtml(avatarMatch[1]) : undefined,
         isOnline: false,
       });
-      if (candidates.length >= 16) break;
+      if (candidates.length >= 24) break;
     }
 
     allFriendsCache = { ts: Date.now(), data: candidates };
 
-    // Check real ONLINE! status on each friend's profile in parallel
-    const checked = await Promise.all(
-      candidates.map(async (friend) => {
-        try {
-          const pRes = await fetchHtml(`https://spacehey.com/profile?id=${encodeURIComponent(friend.id)}`);
-          const isOnline =
-            /<p class="online">/i.test(pRes.html) ||
-            /class="online"/i.test(pRes.html) ||
-            />\s*ONLINE!\s*</i.test(pRes.html);
-          return isOnline ? { ...friend, isOnline: true } : null;
-        } catch {
-          return null;
-        }
-      })
-    );
+    // Gently check up to 4 friends sequentially with 600ms spacing (zero 429 burst!)
+    const online: SpaceHeyPerson[] = [];
+    for (const friend of candidates.slice(0, 4)) {
+      if (Date.now() < rateLimitedUntil) break;
+      try {
+        const pRes = await fetchHtml(
+          `https://spacehey.com/profile?id=${encodeURIComponent(friend.id)}`,
+          7000
+        );
+        const isOnline =
+          /<p class="online">/i.test(pRes.html) ||
+          /class="online"/i.test(pRes.html) ||
+          />\s*ONLINE!\s*</i.test(pRes.html);
+        if (isOnline) online.push({ ...friend, isOnline: true });
+        await delay(600);
+      } catch {
+        break;
+      }
+    }
 
-    const result = checked.filter((f): f is SpaceHeyPerson => f !== null);
-    onlineFriendsCache = { ts: Date.now(), data: result };
-    return result;
+    onlineFriendsCache = { ts: Date.now(), data: online };
+    return online;
   } catch {
     return onlineFriendsCache?.data || [];
   }

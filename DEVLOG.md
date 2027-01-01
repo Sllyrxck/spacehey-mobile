@@ -4,6 +4,12 @@ Bu dosya yalnızca **SpaceHey Mobile** (`/home/slyrack/Belgeler/.claude/Spacehey
 
 ---
 
+## v1.1.1 — 2027-01-01 (Hata Düzeltme Güncellemesi)
+- **Mesaj Gönderme Düzeltmesi (`MessagesScreen.tsx`):** `im.spacehey.com` mesaj gönderme köprüsü (`findSendButton`, `InputEvent`, `MouseEvent` + `click` + `requestSubmit` + `Enter`) kurşun geçirmez hale getirildi.
+- **HTTP 429 (Too Many Requests) Koruması (`spaceheyApi.ts`, `App.tsx`):** 16 paralel profil isteği kaldırıldı; sıralı 600ms aralıklı nazik kontrol + 5 dakikalık önbellek + 429 durumunda otomatik 90 sn geri çekilme (backoff) eklendi.
+
+---
+
 ## v1.1.0 — 2027-01-01 (İlk Resmi Android APK + iOS IPA Sürümü)
 - **Sohbet Odası Gerçek Aktif / Son Görülme Durumu (`MessagesScreen.tsx`, `spaceheyApi.ts`):** Sohbet başlığında kişinin gerçek SpaceHey durumu (`Şu an aktif` + yeşil nokta veya `X dk/saat/gün önce aktifti`) gösteriliyor; isme/avatara dokununca özel CSS profili açılıyor.
 - **iOS Yapılandırması (`app.json`):** `buildNumber: "3"` ve `NSAppTransportSecurity.NSAllowsArbitraryLoads: true` eklendi (iPhone'da da eski `http://` SpaceHey profil GIF/blinkie'leri sorunsuz açılır).

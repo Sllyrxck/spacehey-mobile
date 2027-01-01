@@ -106,15 +106,55 @@ const HEADLESS_IM_BRIDGE_SCRIPT = `
   }
 
   function findChatInput() {
-    var inputs = document.querySelectorAll('textarea, input[type="text"]:not([name="q"]), input:not([type])');
+    var inputs = document.querySelectorAll('textarea, input[type="text"]:not([name="q"]), input:not([type]), [contenteditable="true"]');
+    var best = null;
+    var bestTop = -1;
     for (var i = 0; i < inputs.length; i++) {
-      if (isVisible(inputs[i])) {
-        var r = inputs[i].getBoundingClientRect();
-        // Chat input is near the bottom of the screen
-        if (r.top > (window.innerHeight || 700) * 0.5) return inputs[i];
+      if (!isVisible(inputs[i])) continue;
+      var r = inputs[i].getBoundingClientRect();
+      if (r.top > (window.innerHeight || 700) * 0.45 && r.top > bestTop) {
+        best = inputs[i];
+        bestTop = r.top;
       }
     }
-    return null;
+    return best;
+  }
+
+  function findSendButton(inp) {
+    var winW = window.innerWidth || 390;
+    var winH = window.innerHeight || 760;
+    // 1. Inside same form or direct parent wrapper of input
+    var form = inp && inp.closest('form');
+    if (form) {
+      var fb = form.querySelector('button[type="submit"], input[type="submit"], button');
+      if (fb && isVisible(fb)) return fb;
+    }
+    var parent = inp && inp.parentElement;
+    if (parent) {
+      var pb = parent.querySelector('button, [role="button"], a');
+      if (pb && isVisible(pb)) return pb;
+      if (parent.parentElement) {
+        var ppb = parent.parentElement.querySelector('button, [role="button"]');
+        if (ppb && isVisible(ppb)) return ppb;
+      }
+    }
+    // 2. Any visible button near bottom-right corner (SpaceHey IM blue plane button)
+    var allBtns = document.querySelectorAll('button, [role="button"], input[type="submit"]');
+    var bestBtn = null;
+    var bestScore = -1;
+    for (var i = 0; i < allBtns.length; i++) {
+      var b = allBtns[i];
+      if (!isVisible(b)) continue;
+      var r = b.getBoundingClientRect();
+      if (r.top > winH * 0.6 && r.left > winW * 0.55) {
+        var score = r.top + r.left;
+        if (score > bestScore) {
+          bestScore = score;
+          bestBtn = b;
+        }
+      }
+    }
+    return bestBtn;
   }
 
   function getChatRows() {
@@ -355,24 +395,44 @@ const HEADLESS_IM_BRIDGE_SCRIPT = `
   window.__shSendMessage = function(msgText) {
     var inp = findChatInput();
     if (!inp) return;
-    var proto = inp.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-    var setter = Object.getOwnPropertyDescriptor(proto, 'value');
-    if (setter && setter.set) setter.set.call(inp, msgText);
-    else inp.value = msgText;
-    inp.dispatchEvent(new Event('input', { bubbles: true }));
-    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    inp.focus();
+
+    if (inp.getAttribute && inp.getAttribute('contenteditable') === 'true') {
+      inp.innerText = msgText;
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      var proto = inp.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      var setter = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (setter && setter.set) setter.set.call(inp, msgText);
+      else inp.value = msgText;
+      try {
+        inp.dispatchEvent(new InputEvent('input', { bubbles: true, data: msgText, inputType: 'insertText' }));
+      } catch (e) {
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+    }
 
     setTimeout(function() {
+      var sendBtn = findSendButton(inp);
       var form = inp.closest('form');
-      var sendBtn = (form && form.querySelector('button[type="submit"], button')) || document.querySelector('button[type="submit"]');
       if (sendBtn) {
+        sendBtn.disabled = false;
+        sendBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        sendBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
         sendBtn.click();
+      } else if (form && form.requestSubmit) {
+        form.requestSubmit();
+      } else if (form) {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       } else {
-        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
       }
-      setTimeout(scrapeState, 350);
-      setTimeout(scrapeState, 900);
-    }, 80);
+      setTimeout(scrapeState, 400);
+      setTimeout(scrapeState, 1100);
+    }, 120);
   };
 
   window.__shUpdateStatus = function(newStatus) {
@@ -469,7 +529,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
         .catch(() => {});
     };
     syncOnline();
-    const timer = setInterval(syncOnline, 60000);
+    const timer = setInterval(syncOnline, 300000);
     return () => {
       mounted = false;
       clearInterval(timer);

@@ -96,7 +96,7 @@ const SpaceHeyAppShell: React.FC = () => {
     };
 
     checkRequests();
-    const timer = setInterval(checkRequests, 60000);
+    const timer = setInterval(checkRequests, 180000);
     return () => {
       clearInterval(timer);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
