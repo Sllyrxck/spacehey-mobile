@@ -1,17 +1,21 @@
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppSettings } from '../context/AppSettingsContext';
 
 interface TopBarProps {
   title: string;
+  checkingUpdate?: boolean;
+  onCheckUpdate: () => void;
   onOpenSettings: () => void;
   onOpenLogin: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   title,
+  checkingUpdate = false,
+  onCheckUpdate,
   onOpenSettings,
   onOpenLogin,
 }) => {
@@ -44,6 +48,23 @@ export const TopBar: React.FC<TopBarProps> = ({
         </View>
 
         <View style={styles.rightGroup}>
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic('light');
+              onCheckUpdate();
+            }}
+            disabled={checkingUpdate}
+            style={[styles.iconButton, { backgroundColor: theme.headerBgSecondary }]}
+            hitSlop={6}
+            accessibilityLabel="Güncellemeleri denetle"
+          >
+            {checkingUpdate ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Ionicons name="cloud-download-outline" size={18} color="#FFFFFF" />
+            )}
+          </TouchableOpacity>
+
           <TouchableOpacity
             onPress={() => {
               triggerHaptic('selection');

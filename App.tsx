@@ -7,7 +7,11 @@ import { TABS, TabKey } from './src/constants/spacehey';
 import { AppSettingsProvider, useAppSettings } from './src/context/AppSettingsContext';
 import { BlogPostSummary, fetchNotifications } from './src/services/spaceheyApi';
 import { initNotifications, sendLocalNotification } from './src/services/notificationsService';
-import { checkForGitHubUpdate, UpdateCheckResult } from './src/services/updateService';
+import {
+  checkForGitHubUpdate,
+  CURRENT_APP_VERSION,
+  UpdateCheckResult,
+} from './src/services/updateService';
 import { TopBar } from './src/components/TopBar';
 import { BottomTabBar } from './src/components/BottomTabBar';
 import { SettingsModal } from './src/components/SettingsModal';
@@ -36,6 +40,7 @@ const SpaceHeyAppShell: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [pendingUpdate, setPendingUpdate] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [sessionVersion, setSessionVersion] = useState(0);
 
   const [notifBadge, setNotifBadge] = useState(0);
@@ -106,6 +111,23 @@ const SpaceHeyAppShell: React.FC = () => {
     [activeTab, showInAppToast]
   );
 
+  const handleManualUpdateCheck = useCallback(async () => {
+    setCheckingUpdate(true);
+    const res = await checkForGitHubUpdate();
+    setCheckingUpdate(false);
+    if (!res) {
+      showInAppToast('Güncelleme Kontrolü', 'GitHub sunucusuna ulaşılamadı.', activeTab);
+    } else if (res.hasUpdate) {
+      setPendingUpdate(res);
+    } else {
+      showInAppToast(
+        'En Güncel Sürümdesin',
+        `SpaceHey Mobile v${CURRENT_APP_VERSION} güncel.`,
+        activeTab
+      );
+    }
+  }, [activeTab, showInAppToast]);
+
   const activeTabDef = TABS.find((t) => t.key === activeTab) || TABS[0];
 
   const handleSelectTab = useCallback((tab: TabKey) => {
@@ -163,6 +185,8 @@ const SpaceHeyAppShell: React.FC = () => {
 
       <TopBar
         title={headerTitle}
+        checkingUpdate={checkingUpdate}
+        onCheckUpdate={handleManualUpdateCheck}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenLogin={() => setLoginOpen(true)}
       />

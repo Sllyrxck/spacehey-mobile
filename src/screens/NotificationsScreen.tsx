@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Image,
+  PanResponder,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -17,6 +19,95 @@ import {
   NotificationItem,
   respondToFriendRequest,
 } from '../services/spaceheyApi';
+
+interface SwipeableNotifRowProps {
+  item: NotificationItem;
+  icon: { name: string; color: string };
+  onPress: () => void;
+  onDelete: () => void;
+}
+
+const SwipeableNotifRow: React.FC<SwipeableNotifRowProps> = ({
+  item,
+  icon,
+  onPress,
+  onDelete,
+}) => {
+  const { theme, triggerHaptic } = useAppSettings();
+  const translateX = useRef(new Animated.Value(0)).current;
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gs) =>
+        Math.abs(gs.dx) > 12 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.4,
+      onPanResponderMove: (_, gs) => {
+        if (gs.dx < 0) {
+          translateX.setValue(Math.max(gs.dx, -160));
+        }
+      },
+      onPanResponderRelease: (_, gs) => {
+        if (gs.dx < -90) {
+          triggerHaptic('medium');
+          Animated.timing(translateX, {
+            toValue: -420,
+            duration: 180,
+            useNativeDriver: true,
+          }).start(() => onDelete());
+        } else {
+          Animated.spring(translateX, {
+            toValue: 0,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+    })
+  ).current;
+
+  return (
+    <View style={styles.swipeWrap}>
+      <View style={styles.swipeDeleteBg}>
+        <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
+        <Text style={styles.swipeDeleteText}>Sil</Text>
+      </View>
+
+      <Animated.View
+        style={{ transform: [{ translateX }] }}
+        {...panResponder.panHandlers}
+      >
+        <TouchableOpacity
+          style={[
+            styles.notifCard,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}
+          activeOpacity={0.85}
+          onPress={onPress}
+        >
+          {item.actorAvatar ? (
+            <Image source={{ uri: item.actorAvatar }} style={styles.notifAvatar} />
+          ) : (
+            <View style={[styles.notifIcon, { backgroundColor: `${icon.color}20` }]}>
+              <Ionicons
+                name={icon.name as keyof typeof Ionicons.glyphMap}
+                size={18}
+                color={icon.color}
+              />
+            </View>
+          )}
+          <View style={styles.notifBody}>
+            <Text style={[styles.notifText, { color: theme.text }]} numberOfLines={3}>
+              {item.text}
+            </Text>
+            {item.timeAgo ? (
+              <Text style={[styles.notifTime, { color: theme.textMuted }]}>
+                {item.timeAgo} • Silmek için sola kaydır
+              </Text>
+            ) : null}
+          </View>
+        </TouchableOpacity>
+      </Animated.View>
+    </View>
+  );
+};
 
 interface NotificationsScreenProps {
   sessionVersion: number;
@@ -90,6 +181,13 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
       return next;
     });
     setBusyId(null);
+  };
+
+  const handleDeleteNotification = (item: NotificationItem) => {
+    setItems((prev) => prev.filter((n) => n.id !== item.id));
+    if (item.deleteUrl) {
+      respondToFriendRequest(item.deleteUrl).catch(() => {});
+    }
   };
 
   if (loading) {
@@ -254,42 +352,18 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
           items.map((item) => {
             const icon = getNotifIcon(item.type);
             return (
-              <TouchableOpacity
+              <SwipeableNotifRow
                 key={item.id}
-                style={[
-                  styles.notifCard,
-                  { backgroundColor: theme.surface, borderColor: theme.border },
-                ]}
-                activeOpacity={0.8}
+                item={item}
+                icon={icon}
                 onPress={() => {
                   if (item.actorId) {
                     triggerHaptic('light');
                     onOpenProfile(item.actorId);
                   }
                 }}
-              >
-                {item.actorAvatar ? (
-                  <Image source={{ uri: item.actorAvatar }} style={styles.notifAvatar} />
-                ) : (
-                  <View style={[styles.notifIcon, { backgroundColor: `${icon.color}20` }]}>
-                    <Ionicons
-                      name={icon.name as keyof typeof Ionicons.glyphMap}
-                      size={18}
-                      color={icon.color}
-                    />
-                  </View>
-                )}
-                <View style={styles.notifBody}>
-                  <Text style={[styles.notifText, { color: theme.text }]} numberOfLines={3}>
-                    {item.text}
-                  </Text>
-                  {item.timeAgo ? (
-                    <Text style={[styles.notifTime, { color: theme.textMuted }]}>
-                      {item.timeAgo}
-                    </Text>
-                  ) : null}
-                </View>
-              </TouchableOpacity>
+                onDelete={() => handleDeleteNotification(item)}
+              />
             );
           })
         )}
@@ -442,6 +516,30 @@ const styles = StyleSheet.create({
   declineText: {
     fontSize: 13.5,
     fontWeight: '700',
+  },
+  swipeWrap: {
+    position: 'relative',
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  swipeDeleteBg: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#DC2626',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingRight: 20,
+    gap: 6,
+    borderRadius: 14,
+  },
+  swipeDeleteText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '800',
   },
   notifCard: {
     flexDirection: 'row',

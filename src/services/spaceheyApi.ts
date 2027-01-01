@@ -77,6 +77,7 @@ export interface NotificationItem {
   actorId?: string;
   actorName?: string;
   actorAvatar?: string;
+  deleteUrl?: string;
   type: 'comment' | 'friend' | 'kudos' | 'general';
 }
 
@@ -703,6 +704,12 @@ export async function fetchNotifications(): Promise<{
     const actorAvatar =
       row.match(/<img[^>]*class="[^"]*pfp[^"]*"[^>]*src="([^"]+)"/i)?.[1] ||
       row.match(/<img[^>]*src="(https:\/\/cdn\.spacehey\.net\/profilepics\/[^"]+)"/i)?.[1];
+    const deleteHref = row.match(/href="([^"]*(?:delete|dismiss|clear)[^"]*)"/i)?.[1];
+    const deleteUrl = deleteHref
+      ? decodeHtml(deleteHref).startsWith('http')
+        ? decodeHtml(deleteHref)
+        : `https://spacehey.com${decodeHtml(deleteHref).startsWith('/') ? '' : '/'}${decodeHtml(deleteHref)}`
+      : undefined;
 
     let type: NotificationItem['type'] = 'general';
     if (/comment/i.test(text)) type = 'comment';
@@ -715,6 +722,7 @@ export async function fetchNotifications(): Promise<{
       timeAgo: timeMatch ? formatRelativeTime(parseInt(timeMatch[1], 10)) : '',
       actorId,
       actorAvatar: actorAvatar ? decodeHtml(actorAvatar) : undefined,
+      deleteUrl,
       type,
     });
   }

@@ -4,6 +4,13 @@ Bu dosya yalnızca **SpaceHey Mobile** (`/home/slyrack/Belgeler/.claude/Spacehey
 
 ---
 
+## v1.0.1 — 2027-01-01
+- **Üst Bar Güncelleme Denetle Butonu (`TopBar.tsx`):** Tema değiştiricinin hemen yanına tek dokunuşluk `Güncellemeleri Denetle` ikonu eklendi.
+- **Sola Kaydırarak Bildirim Silme (`NotificationsScreen.tsx`):** Bildirim kartlarına native `PanResponder` + kırmızı `Sil` arka planlı swipe-to-delete eklendi (SpaceHey üzerindeki silme bağlantısını da tetikler).
+- **GitHub Actions CI Düzeltmesi (`.github/workflows/build-apk.yml`):** `ubuntu-latest` üzerindeki hazır Android SDK kullanılarak otomatik APK derleme ve Releases yayını düzeltildi.
+
+---
+
 ## v1.0.0 — 2027-01-01 (İlk Tam Sürüm)
 
 ### Mimari & Teknoloji
