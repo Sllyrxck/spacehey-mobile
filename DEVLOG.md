@@ -4,6 +4,14 @@ Bu dosya yalnızca **SpaceHey Mobile** (`/home/slyrack/Belgeler/.claude/Spacehey
 
 ---
 
+## v1.1.3 — 2027-01-02 (Gizli Uygulama İçi Raporlama & Hata Düzeltmeleri)
+- **Doğrudan & Gizli Hata Bildirimi (`BugReportModal.tsx`, `SettingsModal.tsx`):** Artık tarayıcıda GitHub sayfası açılmıyor; raporlar uygulama içinden tek dokunuşla doğrudan özel (`private`) `Sllyrxck/spacehey-reports` deposuna GitHub REST API + Actions Secret (`EXPO_PUBLIC_REPORT_TOKEN`) ile gizli olarak iletiliyor.
+- **Blog Arama Klavye Kapanması Düzeltildi (`BlogsScreen.tsx`):** `FlatList` `ListHeaderComponent` satır içi fonksiyon olmaktan çıkarılıp React öğesine dönüştürüldü; her harfte klavyenin kapanması tamamen giderildi.
+- **Blog Kategori Değiştirme Takılması Düzeltildi (`BlogsScreen.tsx`, `spaceheyApi.ts`):** `AbortController` + istek sıra kontrolü (`requestSeqRef`), 60 sn kategori önbelleği, kategori geçişinde satır içi yükleme göstergesi ve hata/yenileme bandı eklendi.
+- **Klavyenin Yazı Alanını Kapatması Düzeltildi (`BugReportModal.tsx`, `MessagesScreen.tsx`, `app.json`):** `softwareKeyboardLayoutMode: "resize"`, Android dinamik klavye yüksekliği desteği ve tüm `TextInput` / modal alanlarında `KeyboardAvoidingView` + `keyboardShouldPersistTaps="handled"` düzenlemesi yapıldı.
+
+---
+
 ## v1.1.1 — 2027-01-01 (Hata Düzeltme Güncellemesi)
 - **Mesaj Gönderme Düzeltmesi (`MessagesScreen.tsx`):** `im.spacehey.com` mesaj gönderme köprüsü (`findSendButton`, `InputEvent`, `MouseEvent` + `click` + `requestSubmit` + `Enter`) kurşun geçirmez hale getirildi.
 - **HTTP 429 (Too Many Requests) Koruması (`spaceheyApi.ts`, `App.tsx`):** 16 paralel profil isteği kaldırıldı; sıralı 600ms aralıklı nazik kontrol + 5 dakikalık önbellek + 429 durumunda otomatik 90 sn geri çekilme (backoff) eklendi.

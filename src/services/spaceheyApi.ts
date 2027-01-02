@@ -168,17 +168,30 @@ export function formatRelativeTime(unixSeconds: number): string {
 }
 
 const avatarCache = new Map<string, string>();
+const blogFeedCache = new Map<string, { ts: number; data: BlogPostSummary[] }>();
 let cachedFriendsUrl: string | null = null;
 let allFriendsCache: { ts: number; data: SpaceHeyPerson[] } | null = null;
 let onlineFriendsCache: { ts: number; data: SpaceHeyPerson[] } | null = null;
 
 let rateLimitedUntil = 0;
 
-async function fetchHtml(url: string, timeoutMs = 10000): Promise<{ html: string; finalUrl: string; status: number }> {
+async function fetchHtml(
+  url: string,
+  timeoutMs = 10000,
+  externalSignal?: AbortSignal
+): Promise<{ html: string; finalUrl: string; status: number }> {
   if (Date.now() < rateLimitedUntil) {
     throw new Error('RATE_LIMITED');
   }
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
@@ -201,6 +214,9 @@ async function fetchHtml(url: string, timeoutMs = 10000): Promise<{ html: string
     return { html, finalUrl: res.url || url, status: res.status };
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -221,17 +237,31 @@ export async function fetchBlogFeed(options: {
   sort?: 'top' | 'recent';
   categoryId?: string;
   query?: string;
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
 }): Promise<BlogPostSummary[]> {
+  const cleanQuery = (options.query || '').trim();
+  const catId = options.categoryId || 'all';
+  const sort = options.sort || 'top';
+  const cacheKey = `${sort}|${catId}|${cleanQuery.toLowerCase()}`;
+
+  if (!options.forceRefresh) {
+    const cached = blogFeedCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 60000) {
+      return cached.data;
+    }
+  }
+
   let url = 'https://blog.spacehey.com/';
-  if (options.query && options.query.trim()) {
-    url = `https://blog.spacehey.com/search?q=${encodeURIComponent(options.query.trim())}`;
-  } else if (options.categoryId && options.categoryId !== 'all') {
-    url = `https://blog.spacehey.com/category?id=${encodeURIComponent(options.categoryId)}`;
-  } else if (options.sort === 'recent') {
+  if (cleanQuery) {
+    url = `https://blog.spacehey.com/search?q=${encodeURIComponent(cleanQuery)}`;
+  } else if (catId !== 'all') {
+    url = `https://blog.spacehey.com/category?id=${encodeURIComponent(catId)}`;
+  } else if (sort === 'recent') {
     url = 'https://blog.spacehey.com/recent';
   }
 
-  const { html } = await fetchHtml(url);
+  const { html } = await fetchHtml(url, 10000, options.signal);
   const posts: BlogPostSummary[] = [];
   const seen = new Set<string>();
 
@@ -299,6 +329,9 @@ export async function fetchBlogFeed(options: {
     });
   }
 
+  if (posts.length > 0) {
+    blogFeedCache.set(cacheKey, { ts: Date.now(), data: posts });
+  }
   return posts;
 }
 

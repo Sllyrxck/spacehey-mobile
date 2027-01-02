@@ -210,7 +210,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Hata Bildir (Bug Report)
               </Text>
               <Text style={[styles.rowDesc, { color: theme.textMuted }]}>
-                Sorunu tek tıkla GitHub Issues'a veya sohbete gönder
+                Sorunu doğrudan uygulama içinden gizli olarak gönder
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={17} color={theme.textMuted} />

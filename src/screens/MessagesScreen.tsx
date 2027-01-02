@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -909,7 +910,8 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
         /* ==================== 100% NATIVE INSTAGRAM-DM CHAT ROOM ==================== */
         <KeyboardAvoidingView
           style={styles.container}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 88 : 0}
         >
           {/* Chat Header */}
           <View
@@ -975,6 +977,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.messagesList}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
             renderItem={({ item }) => (
               <View style={[styles.bubbleWrap, item.isMine ? styles.bubbleRight : styles.bubbleLeft]}>
@@ -1058,6 +1061,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
           keyExtractor={(item) => `${item.index}-${item.name}`}
           contentContainerStyle={styles.inboxContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -1314,8 +1318,17 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
         animationType="fade"
         onRequestClose={() => setStatusModalOpen(false)}
       >
-        <View style={[styles.modalOverlay, { backgroundColor: theme.overlay }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setStatusModalOpen(false)} />
+        <KeyboardAvoidingView
+          style={[styles.modalOverlay, { backgroundColor: theme.overlay }]}
+          behavior="padding"
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              Keyboard.dismiss();
+              setStatusModalOpen(false);
+            }}
+          />
           <View
             style={[
               styles.statusCard,
@@ -1364,7 +1377,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

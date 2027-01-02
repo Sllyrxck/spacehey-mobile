@@ -138,6 +138,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({ onOpenProfile }) =
         columnWrapperStyle={styles.gridRow}
         contentContainerStyle={styles.gridContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         removeClippedSubviews
         initialNumToRender={10}
         maxToRenderPerBatch={10}

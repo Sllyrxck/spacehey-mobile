@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -38,23 +39,46 @@ export const BlogsScreen: React.FC<BlogsScreenProps> = ({ onOpenPost, onOpenProf
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const listRef = useRef<FlatList<BlogPostSummary>>(null);
+
   const loadPosts = useCallback(
     async (isRefresh = false) => {
+      // Cancel any previous in-flight category/search request so responses never race or freeze
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const seq = ++requestSeqRef.current;
+
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
+
       try {
         const data = await fetchBlogFeed({
           sort,
           categoryId: selectedCategory,
           query: activeQuery,
+          forceRefresh: isRefresh,
+          signal: controller.signal,
         });
+        if (requestSeqRef.current !== seq) return;
         setPosts(data);
-      } catch {
-        setError('Bloglar yüklenemedi. İnternet bağlantını kontrol edip tekrar dene.');
+      } catch (err) {
+        if (requestSeqRef.current !== seq) return;
+        if (controller.signal.aborted) return;
+        const isRateLimited = err instanceof Error && err.message === 'RATE_LIMITED';
+        setError(
+          isRateLimited
+            ? 'SpaceHey geçici olarak çok fazla istek aldı. Biraz bekleyip tekrar dene.'
+            : 'Bloglar yüklenemedi. İnternet bağlantını kontrol edip tekrar dene.'
+        );
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (requestSeqRef.current === seq) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [sort, selectedCategory, activeQuery]
@@ -62,14 +86,20 @@ export const BlogsScreen: React.FC<BlogsScreenProps> = ({ onOpenPost, onOpenProf
 
   useEffect(() => {
     loadPosts(false);
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [loadPosts]);
 
   const handleSearchSubmit = () => {
     triggerHaptic('light');
+    Keyboard.dismiss();
     setActiveQuery(searchText.trim());
   };
 
-  const renderHeader = () => (
+  // NOTE: Passed as a React element (not a function component) to FlatList's ListHeaderComponent
+  // so typing in TextInput or switching categories never unmounts/remounts the header or closes the keyboard.
+  const headerElement = (
     <View style={styles.headerBlock}>
       {/* Hero Banner */}
       <View
@@ -102,6 +132,7 @@ export const BlogsScreen: React.FC<BlogsScreenProps> = ({ onOpenPost, onOpenProf
             placeholderTextColor="#94A3B8"
             style={styles.searchInput}
             returnKeyType="search"
+            blurOnSubmit={false}
             onSubmitEditing={handleSearchSubmit}
           />
           {searchText.length > 0 && (
@@ -208,6 +239,7 @@ export const BlogsScreen: React.FC<BlogsScreenProps> = ({ onOpenPost, onOpenProf
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.categoriesRow}
       >
         {BLOG_CATEGORIES.map((cat) => {
@@ -247,6 +279,42 @@ export const BlogsScreen: React.FC<BlogsScreenProps> = ({ onOpenPost, onOpenProf
           );
         })}
       </ScrollView>
+
+      {/* Inline Loading Bar when switching categories while posts are already visible */}
+      {loading && posts.length > 0 && (
+        <View
+          style={[
+            styles.inlineStatusBar,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}
+        >
+          <ActivityIndicator size="small" color={theme.primary} />
+          <Text style={[styles.inlineStatusText, { color: theme.textSecondary }]}>
+            Kategori yükleniyor...
+          </Text>
+        </View>
+      )}
+
+      {/* Inline Error Banner when switching categories fails while previous posts remain */}
+      {!loading && error && posts.length > 0 && (
+        <View
+          style={[
+            styles.inlineErrorBar,
+            { backgroundColor: theme.surface, borderColor: theme.accentOrange },
+          ]}
+        >
+          <Ionicons name="cloud-offline-outline" size={18} color={theme.accentOrange} />
+          <Text style={[styles.inlineStatusText, { color: theme.textSecondary, flex: 1 }]}>
+            {error}
+          </Text>
+          <TouchableOpacity
+            style={[styles.inlineRetryBtn, { backgroundColor: theme.primary }]}
+            onPress={() => loadPosts(true)}
+          >
+            <Text style={styles.inlineRetryText}>Yenile</Text>
+          </TouchableOpacity>
+        </View>
+      )}
     </View>
   );
 
@@ -340,12 +408,14 @@ export const BlogsScreen: React.FC<BlogsScreenProps> = ({ onOpenPost, onOpenProf
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       <FlatList
+        ref={listRef}
         data={posts}
         keyExtractor={(item) => item.id}
         renderItem={renderCard}
-        ListHeaderComponent={renderHeader}
+        ListHeaderComponent={headerElement}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         removeClippedSubviews
         initialNumToRender={8}
         maxToRenderPerBatch={8}
@@ -372,7 +442,7 @@ export const BlogsScreen: React.FC<BlogsScreenProps> = ({ onOpenPost, onOpenProf
               <Text style={[styles.stateText, { color: theme.textSecondary }]}>{error}</Text>
               <TouchableOpacity
                 style={[styles.retryBtn, { backgroundColor: theme.primary }]}
-                onPress={() => loadPosts(false)}
+                onPress={() => loadPosts(true)}
               >
                 <Text style={styles.retryText}>Tekrar Dene</Text>
               </TouchableOpacity>
@@ -495,6 +565,38 @@ const styles = StyleSheet.create({
   },
   catChipText: {
     fontSize: 12.5,
+    fontWeight: '700',
+  },
+  inlineStatusBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  inlineErrorBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  inlineStatusText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  inlineRetryBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  inlineRetryText: {
+    color: '#FFFFFF',
+    fontSize: 12,
     fontWeight: '700',
   },
   card: {
